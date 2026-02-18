@@ -9,6 +9,11 @@ final class StatusItemController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
     private let stateMenuItem = NSMenuItem(title: "State: Idle", action: nil, keyEquivalent: "")
+    private let accessibilityPermissionMenuItem = NSMenuItem(
+        title: "Accessibility permission not granted",
+        action: #selector(openAccessibilitySettings),
+        keyEquivalent: ""
+    )
     private let showIconWhenIdleMenuItem = NSMenuItem(
         title: "Show icon when idle",
         action: #selector(toggleShowIconWhenIdle),
@@ -69,6 +74,13 @@ final class StatusItemController: NSObject {
         handler(highlightAuthWindow)
     }
 
+    func updateAccessibilityPermission(granted: Bool) {
+        accessibilityPermissionMenuItem.state = granted ? .on : .off
+        accessibilityPermissionMenuItem.title = granted
+            ? "Accessibility permission granted"
+            : "Accessibility permission not granted"
+    }
+
     private func applyStateToStatusItem() {
         let shouldBeVisible: Bool
 
@@ -89,9 +101,11 @@ final class StatusItemController: NSObject {
         switch currentState {
         case .idle:
             button.image = indicatorImage(color: .systemGray)
+            button.contentTintColor = .systemGray
             button.toolTip = "No trusted authentication process detected"
         case .authInProgress(let pid):
             button.image = indicatorImage(color: .systemGreen)
+            button.contentTintColor = .systemGreen
             button.toolTip = "Trusted authentication process active (PID: \(pid))"
         }
 
@@ -112,6 +126,11 @@ final class StatusItemController: NSObject {
         menu.autoenablesItems = false
         stateMenuItem.isEnabled = false
         menu.addItem(stateMenuItem)
+        accessibilityPermissionMenuItem.target = self
+        accessibilityPermissionMenuItem.isEnabled = true
+        accessibilityPermissionMenuItem.state = .off
+        menu.addItem(accessibilityPermissionMenuItem)
+        menu.addItem(.separator())
         showIconWhenIdleMenuItem.target = self
         menu.addItem(showIconWhenIdleMenuItem)
         highlightAuthWindowMenuItem.target = self
@@ -172,6 +191,22 @@ final class StatusItemController: NSObject {
         launchAtLoginMenuItem.isEnabled = launchAtLoginManager.isSupported
     }
 
+    @objc private func openAccessibilitySettings() {
+        let urls = [
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+        ]
+
+        for candidate in urls {
+            guard let url = URL(string: candidate) else {
+                continue
+            }
+            if NSWorkspace.shared.open(url) {
+                return
+            }
+        }
+    }
+
     @objc private func quit() {
         NSApplication.shared.terminate(nil)
     }
@@ -179,21 +214,17 @@ final class StatusItemController: NSObject {
     private func indicatorImage(color: NSColor) -> NSImage {
         let size = NSSize(width: 14, height: 14)
         let image = NSImage(size: size)
-
         image.lockFocus()
-        let dotRect = NSRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2)
-
+        let bodyRect = NSRect(x: 2.7, y: 2.5, width: 8.6, height: 7.2)
+        let shackleRect = NSRect(x: 4, y: 7.8, width: 6, height: 4.7)
+        let shacklePath = NSBezierPath(roundedRect: shackleRect, xRadius: 2.8, yRadius: 2.8)
+        shacklePath.lineWidth = 1.5
+        color.setStroke()
+        shacklePath.stroke()
         color.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
-
-        NSColor.black.withAlphaComponent(0.15).setStroke()
-        let stroke = NSBezierPath(ovalIn: dotRect)
-        stroke.lineWidth = 0.8
-        stroke.stroke()
-
+        NSBezierPath(roundedRect: bodyRect, xRadius: 1.7, yRadius: 1.7).fill()
         image.unlockFocus()
         image.isTemplate = false
-
         return image
     }
 }

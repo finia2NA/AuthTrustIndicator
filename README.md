@@ -4,11 +4,12 @@ A minimal AppKit menu bar utility that indicates whether a trusted macOS authent
 
 ## Features
 
-- Gray icon: idle
-- Green icon: trusted auth process detected (`SecurityAgent` / `SecurityAgentHelper`)
+- Gray lock icon: idle
+- Green lock icon: trusted auth process detected (`SecurityAgent` / `SecurityAgentHelper`)
 - No Dock icon (`NSApplication.ActivationPolicy.accessory`)
 - Optional green outline around the active trusted auth dialog window
 - Menu preferences include:
+  - `Accessibility permission granted` status line
   - `Show icon when idle`
   - `Highlight auth window`
   - `Launch at login`

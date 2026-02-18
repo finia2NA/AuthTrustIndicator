@@ -6,13 +6,18 @@ import os
 final class AuthProcessMonitor {
     typealias StateChangeHandler = (AuthState) -> Void
     typealias AuthWindowBoundsChangeHandler = (CGRect?) -> Void
+    typealias AccessibilityTrustChangeHandler = (Bool) -> Void
 
     var onStateChange: StateChangeHandler?
     var onAuthWindowBoundsChange: AuthWindowBoundsChangeHandler?
+    var onAccessibilityTrustChange: AccessibilityTrustChangeHandler?
 
     private let stateTriggerBundleIdentifiers = [
         "com.apple.SecurityAgent"
     ]
+    private enum DefaultsKey {
+        static let didPromptForAccessibility = "didPromptForAccessibility"
+    }
 
     private let workspace = NSWorkspace.shared
     private let detector = AuthProcessDetector()
@@ -31,9 +36,11 @@ final class AuthProcessMonitor {
     )
     private var lastEmittedState: AuthState?
     private var lastEmittedAuthWindowBounds: CGRect?
+    private var lastEmittedAccessibilityTrusted: Bool?
 
     func start() {
         requestAccessibilityTrustIfNeeded()
+        emitAccessibilityTrust()
         logDebug("Monitor start. accessibilityTrusted=\(accessibilityTrusted)")
 
         launchObserver = workspace.notificationCenter.addObserver(
@@ -184,6 +191,15 @@ final class AuthProcessMonitor {
         onAuthWindowBoundsChange?(bounds)
     }
 
+    private func emitAccessibilityTrust() {
+        if lastEmittedAccessibilityTrusted == accessibilityTrusted {
+            return
+        }
+
+        lastEmittedAccessibilityTrusted = accessibilityTrusted
+        onAccessibilityTrustChange?(accessibilityTrusted)
+    }
+
     private func syncActiveReconcileTimer(for state: AuthState) {
         switch state {
         case .idle:
@@ -255,8 +271,20 @@ final class AuthProcessMonitor {
     }
 
     private func requestAccessibilityTrustIfNeeded() {
+        accessibilityTrusted = AXIsProcessTrusted()
+        guard !accessibilityTrusted else {
+            return
+        }
+
+        let defaults = UserDefaults.standard
+        let hasPromptedBefore = defaults.bool(forKey: DefaultsKey.didPromptForAccessibility)
+        guard !hasPromptedBefore else {
+            return
+        }
+
         let options: CFDictionary = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         accessibilityTrusted = AXIsProcessTrustedWithOptions(options)
+        defaults.set(true, forKey: DefaultsKey.didPromptForAccessibility)
     }
 
     private func refreshAccessibilityTrust() {
@@ -264,6 +292,7 @@ final class AuthProcessMonitor {
         if updated != accessibilityTrusted {
             accessibilityTrusted = updated
             logDebug("Accessibility trust changed to \(updated)")
+            emitAccessibilityTrust()
         }
     }
 

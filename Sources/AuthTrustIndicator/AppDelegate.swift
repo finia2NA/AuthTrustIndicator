@@ -9,6 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.onStateChange = { [weak self] state in
             self?.statusItemController.update(state: state)
         }
+        monitor.onAccessibilityTrustChange = { [weak self] isTrusted in
+            self?.statusItemController.updateAccessibilityPermission(granted: isTrusted)
+        }
         monitor.onAuthWindowBoundsChange = { [weak self] bounds in
             self?.authWindowHighlighter.update(windowBounds: bounds)
         }
