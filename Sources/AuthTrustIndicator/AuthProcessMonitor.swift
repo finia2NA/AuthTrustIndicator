@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AuthTrustCore
+import os
 
 final class AuthProcessMonitor {
     typealias StateChangeHandler = (AuthState) -> Void
@@ -19,9 +20,18 @@ final class AuthProcessMonitor {
     private var deactivateObserver: NSObjectProtocol?
     private var axObservers: [pid_t: AXObserver] = [:]
     private var accessibilityTrusted = false
+    private var activeReconcileTimer: Timer?
+    private let activeReconcileInterval: TimeInterval = 0.2
+    private var isReconciling = false
+    private let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.authtrustindicator.app",
+        category: "AuthProcessMonitor"
+    )
+    private var lastEmittedState: AuthState?
 
     func start() {
         requestAccessibilityTrustIfNeeded()
+        logDebug("Monitor start. accessibilityTrusted=\(accessibilityTrusted)")
 
         launchObserver = workspace.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
@@ -95,7 +105,9 @@ final class AuthProcessMonitor {
         }
 
         removeAllAXObservers()
+        stopActiveReconcileTimer()
         detector.reset()
+        logDebug("Monitor stop.")
         emitState()
     }
 
@@ -112,13 +124,24 @@ final class AuthProcessMonitor {
     }
 
     fileprivate func reconcileAuthState() {
+        guard !isReconciling else {
+            return
+        }
+
+        isReconciling = true
+        defer { isReconciling = false }
+
+        refreshAccessibilityTrust()
         let observedApps = discoverObservedApplications()
         detector.reset()
+        logDebug("Reconcile start. observedApps=\(observedApps.count)")
 
         for app in observedApps where detector.isStateTriggerProcess(app) {
             attachAXObserverIfNeeded(for: app.processIdentifier)
 
-            if !accessibilityTrusted || hasVisibleWindow(for: app.processIdentifier) {
+            let visible = hasVisibleWindow(for: app.processIdentifier)
+            logDebug("Candidate pid=\(app.processIdentifier) name=\(app.localizedName ?? "-") visible=\(visible)")
+            if visible {
                 _ = detector.handleLaunch(app)
             }
         }
@@ -132,7 +155,43 @@ final class AuthProcessMonitor {
     }
 
     private func emitState() {
-        onStateChange?(detector.currentState)
+        let state = detector.currentState
+        if state != lastEmittedState {
+            logDebug("State transition \(String(describing: lastEmittedState)) -> \(String(describing: state))")
+            lastEmittedState = state
+        }
+        onStateChange?(state)
+        syncActiveReconcileTimer(for: state)
+    }
+
+    private func syncActiveReconcileTimer(for state: AuthState) {
+        switch state {
+        case .idle:
+            stopActiveReconcileTimer()
+        case .authInProgress:
+            startActiveReconcileTimerIfNeeded()
+        }
+    }
+
+    private func startActiveReconcileTimerIfNeeded() {
+        guard activeReconcileTimer == nil else {
+            return
+        }
+
+        let timer = Timer(timeInterval: activeReconcileInterval, repeats: true) { [weak self] _ in
+            self?.reconcileAuthState()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        activeReconcileTimer = timer
+        logDebug("Started active reconcile timer at \(activeReconcileInterval)s interval.")
+    }
+
+    private func stopActiveReconcileTimer() {
+        if activeReconcileTimer != nil {
+            logDebug("Stopped active reconcile timer.")
+        }
+        activeReconcileTimer?.invalidate()
+        activeReconcileTimer = nil
     }
 
     private func discoverObservedApplications() -> [ObservedApplication] {
@@ -180,6 +239,14 @@ final class AuthProcessMonitor {
         accessibilityTrusted = AXIsProcessTrustedWithOptions(options)
     }
 
+    private func refreshAccessibilityTrust() {
+        let updated = AXIsProcessTrusted()
+        if updated != accessibilityTrusted {
+            accessibilityTrusted = updated
+            logDebug("Accessibility trust changed to \(updated)")
+        }
+    }
+
     private func attachAXObserverIfNeeded(for pid: pid_t) {
         guard accessibilityTrusted else {
             return
@@ -192,6 +259,7 @@ final class AuthProcessMonitor {
         var observer: AXObserver?
         let result = AXObserverCreate(pid, axObserverCallback, &observer)
         guard result == .success, let observer else {
+            logDebug("AXObserverCreate failed for pid=\(pid) result=\(result.rawValue)")
             return
         }
 
@@ -205,11 +273,15 @@ final class AuthProcessMonitor {
         ]
 
         for notification in notifications {
-            _ = AXObserverAddNotification(observer, appElement, notification, refcon)
+            let addResult = AXObserverAddNotification(observer, appElement, notification, refcon)
+            if addResult != .success {
+                logDebug("AXObserverAddNotification failed pid=\(pid) notification=\(notification) result=\(addResult.rawValue)")
+            }
         }
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         axObservers[pid] = observer
+        logDebug("Attached AX observer for pid=\(pid)")
     }
 
     private func detachAXObserver(for pid: pid_t) {
@@ -218,6 +290,7 @@ final class AuthProcessMonitor {
         }
 
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        logDebug("Detached AX observer for pid=\(pid)")
     }
 
     private func removeAllAXObservers() {
@@ -227,10 +300,23 @@ final class AuthProcessMonitor {
     }
 
     private func hasVisibleWindow(for pid: pid_t) -> Bool {
-        guard accessibilityTrusted else {
-            return true
+        if let onScreenVisible = hasOnScreenWindow(for: pid) {
+            // Prefer compositor truth for "is it currently visible to user?"
+            logDebug("Visibility pid=\(pid) source=CoreGraphics onScreenVisible=\(onScreenVisible)")
+            return onScreenVisible
         }
 
+        if accessibilityTrusted {
+            let axVisible = hasVisibleAXWindow(for: pid)
+            logDebug("Visibility pid=\(pid) source=AX axVisible=\(axVisible)")
+            return axVisible
+        }
+
+        logDebug("Visibility pid=\(pid) source=fallback visible=true (no CoreGraphics data and AX untrusted)")
+        return true
+    }
+
+    private func hasVisibleAXWindow(for pid: pid_t) -> Bool {
         let appElement = AXUIElementCreateApplication(pid)
         guard let windowsValue = copyAXValue(from: appElement, attribute: kAXWindowsAttribute as CFString),
               let windows = windowsValue as? [AXUIElement] else {
@@ -253,6 +339,39 @@ final class AuthProcessMonitor {
         return true
     }
 
+    private func hasOnScreenWindow(for pid: pid_t) -> Bool? {
+        guard let windowInfoList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+
+        for windowInfo in windowInfoList {
+            guard let ownerPID = windowInfo[kCGWindowOwnerPID as String] as? NSNumber,
+                  ownerPID.int32Value == pid else {
+                continue
+            }
+
+            let alpha = (windowInfo[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+            if alpha <= 0.01 {
+                continue
+            }
+
+            if let boundsDict = windowInfo[kCGWindowBounds as String] as? NSDictionary {
+                var bounds = CGRect.zero
+                if CGRectMakeWithDictionaryRepresentation(boundsDict, &bounds),
+                   bounds.width > 1, bounds.height > 1 {
+                    return true
+                }
+            } else {
+                return true
+            }
+        }
+
+        return false
+    }
+
     private func copyAXValue(from element: AXUIElement, attribute: CFString) -> CFTypeRef? {
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, attribute, &value)
@@ -260,6 +379,15 @@ final class AuthProcessMonitor {
             return nil
         }
         return value
+    }
+
+    private func logDebug(_ message: String) {
+        let envEnabled = ProcessInfo.processInfo.environment["AUTH_TRUST_DEBUG"] == "1"
+        let defaultsEnabled = UserDefaults.standard.bool(forKey: "debugLogging")
+        guard envEnabled || defaultsEnabled else {
+            return
+        }
+        logger.debug("\(message, privacy: .public)")
     }
 }
 

@@ -13,7 +13,13 @@ final class StatusItemController: NSObject {
         action: #selector(toggleShowIconWhenIdle),
         keyEquivalent: ""
     )
+    private let launchAtLoginMenuItem = NSMenuItem(
+        title: "Launch at login",
+        action: #selector(toggleLaunchAtLogin),
+        keyEquivalent: ""
+    )
     private let defaults = UserDefaults.standard
+    private let launchAtLoginManager = LaunchAtLoginManager()
     private var currentState: AuthState = .idle
 
     private var showIconWhenIdle: Bool {
@@ -84,6 +90,8 @@ final class StatusItemController: NSObject {
         menu.addItem(stateMenuItem)
         showIconWhenIdleMenuItem.target = self
         menu.addItem(showIconWhenIdleMenuItem)
+        launchAtLoginMenuItem.target = self
+        menu.addItem(launchAtLoginMenuItem)
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q")
@@ -92,6 +100,7 @@ final class StatusItemController: NSObject {
 
         statusItem.menu = menu
         syncShowIconWhenIdleMenuItem()
+        syncLaunchAtLoginMenuItem()
     }
 
     @objc private func toggleShowIconWhenIdle() {
@@ -102,6 +111,28 @@ final class StatusItemController: NSObject {
 
     private func syncShowIconWhenIdleMenuItem() {
         showIconWhenIdleMenuItem.state = showIconWhenIdle ? .on : .off
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        guard launchAtLoginManager.isSupported else {
+            NSSound.beep()
+            return
+        }
+
+        let nextValue = !launchAtLoginManager.isEnabled
+        do {
+            try launchAtLoginManager.setEnabled(nextValue)
+        } catch {
+            NSLog("Failed to update launch-at-login preference: \(error.localizedDescription)")
+            NSSound.beep()
+        }
+
+        syncLaunchAtLoginMenuItem()
+    }
+
+    private func syncLaunchAtLoginMenuItem() {
+        launchAtLoginMenuItem.state = launchAtLoginManager.isEnabled ? .on : .off
+        launchAtLoginMenuItem.isEnabled = launchAtLoginManager.isSupported
     }
 
     @objc private func quit() {

@@ -2,11 +2,14 @@
 
 A minimal AppKit menu bar utility that indicates whether a trusted macOS authentication process is active.
 
-## MVP behavior
+## Features
 
 - Gray icon: idle
 - Green icon: trusted auth process detected (`SecurityAgent` / `SecurityAgentHelper`)
 - No Dock icon (`NSApplication.ActivationPolicy.accessory`)
+- Menu preferences include:
+  - `Show icon when idle`
+  - `Launch at login`
 
 ## Build and run the app bundle
 
@@ -17,8 +20,10 @@ make run
 
 This builds `dist/AuthTrustIndicator.app` and launches it with `open`.
 
-The app uses Accessibility APIs for auth-window visibility checks. On first launch, macOS may prompt you to allow Accessibility access in `System Settings > Privacy & Security > Accessibility`.
-If it does not appear automatically, add `/path/to/AuthTrustIndicator/dist/AuthTrustIndicator.app` manually with the `+` button.
+The app uses Accessibility APIs for auth-window visibility checks. On first launch, macOS may prompt for permission in `System Settings > Privacy & Security > Accessibility`.
+If the app does not appear automatically, add `/path/to/AuthTrustIndicator/dist/AuthTrustIndicator.app` manually with the `+` button.
+
+`Launch at login` is configured from the app menu and writes a user LaunchAgent in `~/Library/LaunchAgents`.
 
 ## Build only (no launch)
 
@@ -32,6 +37,54 @@ make build-app
 ```bash
 cd AuthTrustIndicator
 make test
+```
+
+## Code signing and notarization
+
+`make build-app` uses ad-hoc signing by default, which is suitable for local development.
+
+For distribution, use `make build-prod`, which expects:
+- A `Developer ID Application` certificate installed in the keychain.
+- A notarytool keychain profile configured.
+
+Create a notarytool profile once:
+
+```bash
+xcrun notarytool store-credentials "AUTH_TRUST_NOTARY" \
+  --apple-id "<apple-id>" \
+  --team-id "<team-id>" \
+  --password "<app-specific-password>"
+```
+
+Build, sign, notarize, and staple:
+
+```bash
+cd AuthTrustIndicator
+security find-identity -v -p codesigning
+SIGNING_IDENTITY="Developer ID Application: Example, Inc. (TEAMID)" \
+NOTARY_KEYCHAIN_PROFILE="AUTH_TRUST_NOTARY" \
+make build-prod
+make sign-check
+```
+
+## Debug logging
+
+Enable monitor debug logs:
+
+```bash
+defaults write com.authtrustindicator.app debugLogging -bool YES
+```
+
+Stream logs:
+
+```bash
+/usr/bin/log stream --style compact --debug --predicate 'subsystem == "com.authtrustindicator.app" AND category == "AuthProcessMonitor"'
+```
+
+Disable debug logs:
+
+```bash
+defaults delete com.authtrustindicator.app debugLogging
 ```
 
 ## Open in Xcode
@@ -58,6 +111,7 @@ AuthTrustIndicator/
   README.md
   scripts/
     build_app.sh
+    build_prod.sh
     run_app.sh
   Sources/
     AuthTrustCore/
@@ -67,6 +121,7 @@ AuthTrustIndicator/
       main.swift
       AppDelegate.swift
       AuthState.swift
+      LaunchAtLoginManager.swift
       AuthProcessMonitor.swift
       StatusItemController.swift
   Tests/

@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="AuthTrustIndicator"
 BUNDLE_ID="com.authtrustindicator.app"
 CONFIGURATION="${1:-debug}"
+SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
 
 BIN_DIR="$(cd "$ROOT_DIR" && swift build -c "$CONFIGURATION" --show-bin-path)"
 BIN_PATH="$BIN_DIR/$APP_NAME"
@@ -45,6 +46,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>0.1.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>LSMultipleInstancesProhibited</key>
+  <true/>
   <key>LSUIElement</key>
   <true/>
 </dict>
@@ -52,7 +55,20 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 PLIST
 
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "$APP_DIR" >/dev/null 2>&1 || true
+  if [[ "$SIGNING_IDENTITY" == "-" ]]; then
+    echo "Signing with ad-hoc identity (-)."
+    echo "For Apple Developer signing, set SIGNING_IDENTITY to your Developer ID Application certificate."
+    codesign --force --deep --sign - "$APP_DIR"
+  else
+    echo "Signing with identity: $SIGNING_IDENTITY"
+    codesign --force --deep --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$APP_DIR"
+  fi
+
+  codesign --verify --deep --strict "$APP_DIR"
 fi
 
 echo "Built app bundle: $APP_DIR"
+if command -v codesign >/dev/null 2>&1; then
+  echo "Signature summary:"
+  codesign -dv --verbose=2 "$APP_DIR" 2>&1 | grep -E "Identifier=|TeamIdentifier=|Authority="
+fi
