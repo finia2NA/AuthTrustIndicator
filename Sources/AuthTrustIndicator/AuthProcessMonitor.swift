@@ -5,8 +5,10 @@ import os
 
 final class AuthProcessMonitor {
     typealias StateChangeHandler = (AuthState) -> Void
+    typealias AuthWindowBoundsChangeHandler = (CGRect?) -> Void
 
     var onStateChange: StateChangeHandler?
+    var onAuthWindowBoundsChange: AuthWindowBoundsChangeHandler?
 
     private let stateTriggerBundleIdentifiers = [
         "com.apple.SecurityAgent"
@@ -28,6 +30,7 @@ final class AuthProcessMonitor {
         category: "AuthProcessMonitor"
     )
     private var lastEmittedState: AuthState?
+    private var lastEmittedAuthWindowBounds: CGRect?
 
     func start() {
         requestAccessibilityTrustIfNeeded()
@@ -109,6 +112,7 @@ final class AuthProcessMonitor {
         detector.reset()
         logDebug("Monitor stop.")
         emitState()
+        emitAuthWindowBounds(nil)
     }
 
     private func handleLaunchOrActivation(_ app: NSRunningApplication) {
@@ -135,14 +139,20 @@ final class AuthProcessMonitor {
         let observedApps = discoverObservedApplications()
         detector.reset()
         logDebug("Reconcile start. observedApps=\(observedApps.count)")
+        var activeAuthWindowBounds: CGRect?
 
         for app in observedApps where detector.isStateTriggerProcess(app) {
             attachAXObserverIfNeeded(for: app.processIdentifier)
 
-            let visible = hasVisibleWindow(for: app.processIdentifier)
-            logDebug("Candidate pid=\(app.processIdentifier) name=\(app.localizedName ?? "-") visible=\(visible)")
-            if visible {
+            let visibility = windowVisibility(for: app.processIdentifier)
+            logDebug(
+                "Candidate pid=\(app.processIdentifier) name=\(app.localizedName ?? "-") visible=\(visibility.isVisible) hasBounds=\(visibility.bounds != nil)"
+            )
+            if visibility.isVisible {
                 _ = detector.handleLaunch(app)
+                if activeAuthWindowBounds == nil {
+                    activeAuthWindowBounds = visibility.bounds
+                }
             }
         }
 
@@ -152,6 +162,7 @@ final class AuthProcessMonitor {
         }
 
         emitState()
+        emitAuthWindowBounds(activeAuthWindowBounds)
     }
 
     private func emitState() {
@@ -162,6 +173,15 @@ final class AuthProcessMonitor {
         }
         onStateChange?(state)
         syncActiveReconcileTimer(for: state)
+    }
+
+    private func emitAuthWindowBounds(_ bounds: CGRect?) {
+        if lastEmittedAuthWindowBounds == bounds {
+            return
+        }
+
+        lastEmittedAuthWindowBounds = bounds
+        onAuthWindowBoundsChange?(bounds)
     }
 
     private func syncActiveReconcileTimer(for state: AuthState) {
@@ -299,21 +319,32 @@ final class AuthProcessMonitor {
         }
     }
 
-    private func hasVisibleWindow(for pid: pid_t) -> Bool {
-        if let onScreenVisible = hasOnScreenWindow(for: pid) {
-            // Prefer compositor truth for "is it currently visible to user?"
-            logDebug("Visibility pid=\(pid) source=CoreGraphics onScreenVisible=\(onScreenVisible)")
-            return onScreenVisible
-        }
+    private struct WindowVisibility {
+        let isVisible: Bool
+        let bounds: CGRect?
+    }
+
+    private func windowVisibility(for pid: pid_t) -> WindowVisibility {
+        let onScreenBounds = firstOnScreenWindowBounds(for: pid)
 
         if accessibilityTrusted {
             let axVisible = hasVisibleAXWindow(for: pid)
-            logDebug("Visibility pid=\(pid) source=AX axVisible=\(axVisible)")
-            return axVisible
+            logDebug(
+                "Visibility pid=\(pid) source=AX+CoreGraphics axVisible=\(axVisible) hasOnScreenBounds=\(onScreenBounds != nil)"
+            )
+            guard axVisible else {
+                return WindowVisibility(isVisible: false, bounds: nil)
+            }
+            return WindowVisibility(isVisible: true, bounds: onScreenBounds)
+        }
+
+        if onScreenBounds != nil {
+            logDebug("Visibility pid=\(pid) source=CoreGraphics onScreenVisible=true")
+            return WindowVisibility(isVisible: true, bounds: onScreenBounds)
         }
 
         logDebug("Visibility pid=\(pid) source=fallback visible=true (no CoreGraphics data and AX untrusted)")
-        return true
+        return WindowVisibility(isVisible: true, bounds: nil)
     }
 
     private func hasVisibleAXWindow(for pid: pid_t) -> Bool {
@@ -339,7 +370,7 @@ final class AuthProcessMonitor {
         return true
     }
 
-    private func hasOnScreenWindow(for pid: pid_t) -> Bool? {
+    private func firstOnScreenWindowBounds(for pid: pid_t) -> CGRect? {
         guard let windowInfoList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
@@ -362,14 +393,12 @@ final class AuthProcessMonitor {
                 var bounds = CGRect.zero
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &bounds),
                    bounds.width > 1, bounds.height > 1 {
-                    return true
+                    return bounds
                 }
-            } else {
-                return true
             }
         }
 
-        return false
+        return nil
     }
 
     private func copyAXValue(from element: AXUIElement, attribute: CFString) -> CFTypeRef? {

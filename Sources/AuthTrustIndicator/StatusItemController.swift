@@ -3,6 +3,7 @@ import AppKit
 final class StatusItemController: NSObject {
     private enum DefaultsKey {
         static let showIconWhenIdle = "showIconWhenIdle"
+        static let highlightAuthWindow = "highlightAuthWindow"
     }
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -13,6 +14,11 @@ final class StatusItemController: NSObject {
         action: #selector(toggleShowIconWhenIdle),
         keyEquivalent: ""
     )
+    private let highlightAuthWindowMenuItem = NSMenuItem(
+        title: "Highlight auth window",
+        action: #selector(toggleHighlightAuthWindow),
+        keyEquivalent: ""
+    )
     private let launchAtLoginMenuItem = NSMenuItem(
         title: "Launch at login",
         action: #selector(toggleLaunchAtLogin),
@@ -21,6 +27,7 @@ final class StatusItemController: NSObject {
     private let defaults = UserDefaults.standard
     private let launchAtLoginManager = LaunchAtLoginManager()
     private var currentState: AuthState = .idle
+    private var highlightAuthWindowChangeHandler: ((Bool) -> Void)?
 
     private var showIconWhenIdle: Bool {
         get {
@@ -34,6 +41,18 @@ final class StatusItemController: NSObject {
         }
     }
 
+    private var highlightAuthWindow: Bool {
+        get {
+            if defaults.object(forKey: DefaultsKey.highlightAuthWindow) == nil {
+                return true
+            }
+            return defaults.bool(forKey: DefaultsKey.highlightAuthWindow)
+        }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.highlightAuthWindow)
+        }
+    }
+
     override init() {
         super.init()
         configureMenu()
@@ -43,6 +62,11 @@ final class StatusItemController: NSObject {
     func update(state: AuthState) {
         currentState = state
         applyStateToStatusItem()
+    }
+
+    func setHighlightAuthWindowChangeHandler(_ handler: @escaping (Bool) -> Void) {
+        highlightAuthWindowChangeHandler = handler
+        handler(highlightAuthWindow)
     }
 
     private func applyStateToStatusItem() {
@@ -90,6 +114,8 @@ final class StatusItemController: NSObject {
         menu.addItem(stateMenuItem)
         showIconWhenIdleMenuItem.target = self
         menu.addItem(showIconWhenIdleMenuItem)
+        highlightAuthWindowMenuItem.target = self
+        menu.addItem(highlightAuthWindowMenuItem)
         launchAtLoginMenuItem.target = self
         menu.addItem(launchAtLoginMenuItem)
         menu.addItem(.separator())
@@ -100,6 +126,7 @@ final class StatusItemController: NSObject {
 
         statusItem.menu = menu
         syncShowIconWhenIdleMenuItem()
+        syncHighlightAuthWindowMenuItem()
         syncLaunchAtLoginMenuItem()
     }
 
@@ -111,6 +138,16 @@ final class StatusItemController: NSObject {
 
     private func syncShowIconWhenIdleMenuItem() {
         showIconWhenIdleMenuItem.state = showIconWhenIdle ? .on : .off
+    }
+
+    @objc private func toggleHighlightAuthWindow() {
+        highlightAuthWindow.toggle()
+        syncHighlightAuthWindowMenuItem()
+        highlightAuthWindowChangeHandler?(highlightAuthWindow)
+    }
+
+    private func syncHighlightAuthWindowMenuItem() {
+        highlightAuthWindowMenuItem.state = highlightAuthWindow ? .on : .off
     }
 
     @objc private func toggleLaunchAtLogin() {

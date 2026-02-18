@@ -7,8 +7,10 @@ A minimal AppKit menu bar utility that indicates whether a trusted macOS authent
 - Gray icon: idle
 - Green icon: trusted auth process detected (`SecurityAgent` / `SecurityAgentHelper`)
 - No Dock icon (`NSApplication.ActivationPolicy.accessory`)
+- Optional green outline around the active trusted auth dialog window
 - Menu preferences include:
   - `Show icon when idle`
+  - `Highlight auth window`
   - `Launch at login`
 
 ## Build and run the app bundle
@@ -123,6 +125,7 @@ AuthTrustIndicator/
       AuthState.swift
       LaunchAtLoginManager.swift
       AuthProcessMonitor.swift
+      AuthWindowHighlighter.swift
       StatusItemController.swift
   Tests/
     AuthTrustCoreTests/
