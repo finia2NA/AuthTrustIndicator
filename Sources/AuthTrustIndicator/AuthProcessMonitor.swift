@@ -29,6 +29,8 @@ final class AuthProcessMonitor {
     private var accessibilityTrusted = false
     private var activeReconcileTimer: Timer?
     private let activeReconcileInterval: TimeInterval = 0.2
+    private var pendingReconcileTimer: Timer?
+    private let pendingReconcileInterval: TimeInterval = 0.2
     private var isReconciling = false
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.authtrustindicator.app",
@@ -116,6 +118,7 @@ final class AuthProcessMonitor {
 
         removeAllAXObservers()
         stopActiveReconcileTimer()
+        stopPendingReconcileTimer()
         detector.reset()
         logDebug("Monitor stop.")
         emitState()
@@ -147,6 +150,7 @@ final class AuthProcessMonitor {
         detector.reset()
         logDebug("Reconcile start. observedApps=\(observedApps.count)")
         var activeAuthWindowBounds: CGRect?
+        var hasInvisibleStateTriggerCandidate = false
 
         for app in observedApps where detector.isStateTriggerProcess(app) {
             attachAXObserverIfNeeded(for: app.processIdentifier)
@@ -160,6 +164,8 @@ final class AuthProcessMonitor {
                 if activeAuthWindowBounds == nil {
                     activeAuthWindowBounds = visibility.bounds
                 }
+            } else {
+                hasInvisibleStateTriggerCandidate = true
             }
         }
 
@@ -170,6 +176,10 @@ final class AuthProcessMonitor {
 
         emitState()
         emitAuthWindowBounds(activeAuthWindowBounds)
+        syncPendingReconcileTimer(
+            hasInvisibleStateTriggerCandidate: hasInvisibleStateTriggerCandidate,
+            state: detector.currentState
+        )
     }
 
     private func emitState() {
@@ -228,6 +238,43 @@ final class AuthProcessMonitor {
         }
         activeReconcileTimer?.invalidate()
         activeReconcileTimer = nil
+    }
+
+    private func syncPendingReconcileTimer(
+        hasInvisibleStateTriggerCandidate: Bool,
+        state: AuthState
+    ) {
+        switch state {
+        case .authInProgress:
+            stopPendingReconcileTimer()
+        case .idle:
+            if hasInvisibleStateTriggerCandidate {
+                startPendingReconcileTimerIfNeeded()
+            } else {
+                stopPendingReconcileTimer()
+            }
+        }
+    }
+
+    private func startPendingReconcileTimerIfNeeded() {
+        guard pendingReconcileTimer == nil else {
+            return
+        }
+
+        let timer = Timer(timeInterval: pendingReconcileInterval, repeats: true) { [weak self] _ in
+            self?.reconcileAuthState()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pendingReconcileTimer = timer
+        logDebug("Started pending reconcile timer at \(pendingReconcileInterval)s interval.")
+    }
+
+    private func stopPendingReconcileTimer() {
+        if pendingReconcileTimer != nil {
+            logDebug("Stopped pending reconcile timer.")
+        }
+        pendingReconcileTimer?.invalidate()
+        pendingReconcileTimer = nil
     }
 
     private func discoverObservedApplications() -> [ObservedApplication] {
@@ -354,26 +401,31 @@ final class AuthProcessMonitor {
     }
 
     private func windowVisibility(for pid: pid_t) -> WindowVisibility {
-        let onScreenBounds = firstOnScreenWindowBounds(for: pid)
+        let onScreen = onScreenWindowInfo(for: pid)
 
         if accessibilityTrusted {
             let axVisible = hasVisibleAXWindow(for: pid)
             logDebug(
-                "Visibility pid=\(pid) source=AX+CoreGraphics axVisible=\(axVisible) hasOnScreenBounds=\(onScreenBounds != nil)"
+                "Visibility pid=\(pid) source=AX+CoreGraphics axVisible=\(axVisible) coreGraphicsAvailable=\(onScreen.isAvailable) hasOnScreenBounds=\(onScreen.bounds != nil)"
             )
             guard axVisible else {
                 return WindowVisibility(isVisible: false, bounds: nil)
             }
-            return WindowVisibility(isVisible: true, bounds: onScreenBounds)
+            return WindowVisibility(isVisible: true, bounds: onScreen.bounds)
         }
 
-        if onScreenBounds != nil {
+        if onScreen.isAvailable, let bounds = onScreen.bounds {
             logDebug("Visibility pid=\(pid) source=CoreGraphics onScreenVisible=true")
-            return WindowVisibility(isVisible: true, bounds: onScreenBounds)
+            return WindowVisibility(isVisible: true, bounds: bounds)
         }
 
-        logDebug("Visibility pid=\(pid) source=fallback visible=true (no CoreGraphics data and AX untrusted)")
-        return WindowVisibility(isVisible: true, bounds: nil)
+        if onScreen.isAvailable {
+            logDebug("Visibility pid=\(pid) source=CoreGraphics onScreenVisible=false")
+            return WindowVisibility(isVisible: false, bounds: nil)
+        }
+
+        logDebug("Visibility pid=\(pid) source=fallback visible=false (no CoreGraphics data and AX untrusted)")
+        return WindowVisibility(isVisible: false, bounds: nil)
     }
 
     private func hasVisibleAXWindow(for pid: pid_t) -> Bool {
@@ -399,12 +451,17 @@ final class AuthProcessMonitor {
         return true
     }
 
-    private func firstOnScreenWindowBounds(for pid: pid_t) -> CGRect? {
+    private struct OnScreenWindowInfo {
+        let isAvailable: Bool
+        let bounds: CGRect?
+    }
+
+    private func onScreenWindowInfo(for pid: pid_t) -> OnScreenWindowInfo {
         guard let windowInfoList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
         ) as? [[String: Any]] else {
-            return nil
+            return OnScreenWindowInfo(isAvailable: false, bounds: nil)
         }
 
         for windowInfo in windowInfoList {
@@ -422,12 +479,12 @@ final class AuthProcessMonitor {
                 var bounds = CGRect.zero
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &bounds),
                    bounds.width > 1, bounds.height > 1 {
-                    return bounds
+                    return OnScreenWindowInfo(isAvailable: true, bounds: bounds)
                 }
             }
         }
 
-        return nil
+        return OnScreenWindowInfo(isAvailable: true, bounds: nil)
     }
 
     private func copyAXValue(from element: AXUIElement, attribute: CFString) -> CFTypeRef? {
