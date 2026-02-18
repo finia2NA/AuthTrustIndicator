@@ -46,10 +46,6 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>0.1.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
-  <key>LSMultipleInstancesProhibited</key>
-  <true/>
-  <key>LSUIElement</key>
-  <true/>
 </dict>
 </plist>
 PLIST

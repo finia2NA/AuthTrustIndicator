@@ -1,4 +1,5 @@
 import AppKit
+import AuthTrustCore
 
 final class StatusItemController: NSObject {
     private enum DefaultsKey {
@@ -33,6 +34,8 @@ final class StatusItemController: NSObject {
     private let launchAtLoginManager = LaunchAtLoginManager()
     private var currentState: AuthState = .idle
     private var highlightAuthWindowChangeHandler: ((Bool) -> Void)?
+    private lazy var idleImage = indicatorImage(color: .systemGray)
+    private lazy var activeImage = indicatorImage(color: .systemGreen)
 
     private var showIconWhenIdle: Bool {
         get {
@@ -100,11 +103,11 @@ final class StatusItemController: NSObject {
 
         switch currentState {
         case .idle:
-            button.image = indicatorImage(color: .systemGray)
+            button.image = idleImage
             button.contentTintColor = .systemGray
             button.toolTip = "No trusted authentication process detected"
         case .authInProgress(let pid):
-            button.image = indicatorImage(color: .systemGreen)
+            button.image = activeImage
             button.contentTintColor = .systemGreen
             button.toolTip = "Trusted authentication process active (PID: \(pid))"
         }

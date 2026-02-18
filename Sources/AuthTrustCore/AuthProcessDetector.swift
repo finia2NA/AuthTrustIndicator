@@ -27,7 +27,7 @@ public final class AuthProcessDetector {
         "SecurityAgentHelper"
     ]
 
-    private let stateTriggerBundleIdentifiers: Set<String> = [
+    public static let stateTriggerBundleIdentifiers: Set<String> = [
         "com.apple.SecurityAgent"
     ]
 
@@ -101,7 +101,7 @@ public final class AuthProcessDetector {
         }
 
         if let bundleIdentifier = app.bundleIdentifier,
-           stateTriggerBundleIdentifiers.contains(bundleIdentifier) {
+           Self.stateTriggerBundleIdentifiers.contains(bundleIdentifier) {
             return true
         }
 

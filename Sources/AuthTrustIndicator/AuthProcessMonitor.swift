@@ -12,9 +12,6 @@ final class AuthProcessMonitor {
     var onAuthWindowBoundsChange: AuthWindowBoundsChangeHandler?
     var onAccessibilityTrustChange: AccessibilityTrustChangeHandler?
 
-    private let stateTriggerBundleIdentifiers = [
-        "com.apple.SecurityAgent"
-    ]
     private enum DefaultsKey {
         static let didPromptForAccessibility = "didPromptForAccessibility"
     }
@@ -184,12 +181,13 @@ final class AuthProcessMonitor {
 
     private func emitState() {
         let state = detector.currentState
-        if state != lastEmittedState {
-            logDebug("State transition \(String(describing: lastEmittedState)) -> \(String(describing: state))")
-            lastEmittedState = state
-        }
-        onStateChange?(state)
         syncActiveReconcileTimer(for: state)
+        guard state != lastEmittedState else {
+            return
+        }
+        logDebug("State transition \(String(describing: lastEmittedState)) -> \(String(describing: state))")
+        lastEmittedState = state
+        onStateChange?(state)
     }
 
     private func emitAuthWindowBounds(_ bounds: CGRect?) {
@@ -225,7 +223,7 @@ final class AuthProcessMonitor {
         }
 
         let timer = Timer(timeInterval: activeReconcileInterval, repeats: true) { [weak self] _ in
-            self?.reconcileAuthState()
+            self?.refreshActiveVisibility()
         }
         RunLoop.main.add(timer, forMode: .common)
         activeReconcileTimer = timer
@@ -238,6 +236,41 @@ final class AuthProcessMonitor {
         }
         activeReconcileTimer?.invalidate()
         activeReconcileTimer = nil
+    }
+
+    /// Lightweight check that only re-evaluates window visibility for already-tracked
+    /// auth PIDs, avoiding a full running-app enumeration on every timer tick.
+    private func refreshActiveVisibility() {
+        guard !isReconciling else { return }
+        isReconciling = true
+        defer { isReconciling = false }
+
+        let trackedPIDs = detector.activeAuthPIDs
+        guard !trackedPIDs.isEmpty else {
+            reconcileAuthState()
+            return
+        }
+
+        var anyVisible = false
+        var activeAuthWindowBounds: CGRect?
+
+        for pid in trackedPIDs {
+            let visibility = windowVisibility(for: pid)
+            if visibility.isVisible {
+                anyVisible = true
+                if activeAuthWindowBounds == nil {
+                    activeAuthWindowBounds = visibility.bounds
+                }
+            }
+        }
+
+        if !anyVisible {
+            // Window dismissed — do a full reconcile to clean up state
+            reconcileAuthState()
+            return
+        }
+
+        emitAuthWindowBounds(activeAuthWindowBounds)
     }
 
     private func syncPendingReconcileTimer(
@@ -284,7 +317,7 @@ final class AuthProcessMonitor {
             appsByPID[app.processIdentifier] = app
         }
 
-        for bundleIdentifier in stateTriggerBundleIdentifiers {
+        for bundleIdentifier in AuthProcessDetector.stateTriggerBundleIdentifiers {
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier) {
                 appsByPID[app.processIdentifier] = app
             }
