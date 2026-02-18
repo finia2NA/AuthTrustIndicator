@@ -22,13 +22,24 @@ public struct ObservedApplication: Equatable {
 public final class AuthProcessDetector {
     public private(set) var activeAuthPIDs: Set<pid_t> = []
 
-    private let trustedProcessNames: Set<String> = [
+    private let stateTriggerProcessNames: Set<String> = [
         "SecurityAgent",
         "SecurityAgentHelper"
     ]
 
-    private let trustedBundleIdentifiers: Set<String> = [
+    private let stateTriggerBundleIdentifiers: Set<String> = [
         "com.apple.SecurityAgent"
+    ]
+
+    private let trustedProcessNames: Set<String> = [
+        "SecurityAgent",
+        "SecurityAgentHelper",
+        "loginwindow"
+    ]
+
+    private let trustedBundleIdentifiers: Set<String> = [
+        "com.apple.SecurityAgent",
+        "com.apple.loginwindow"
     ]
 
     public init() {}
@@ -41,14 +52,14 @@ public final class AuthProcessDetector {
     }
 
     public func seed(with apps: [ObservedApplication]) {
-        for app in apps where isTrustedAuthProcess(app) {
+        for app in apps where isStateTriggerAuthProcess(app) {
             activeAuthPIDs.insert(app.processIdentifier)
         }
     }
 
     @discardableResult
     public func handleLaunch(_ app: ObservedApplication) -> Bool {
-        guard isTrustedAuthProcess(app) else {
+        guard isStateTriggerAuthProcess(app) else {
             return false
         }
 
@@ -78,6 +89,33 @@ public final class AuthProcessDetector {
         }
 
         return hasTrustedSystemPrefix(executablePath)
+    }
+
+    public func isStateTriggerProcess(_ app: ObservedApplication) -> Bool {
+        isStateTriggerAuthProcess(app)
+    }
+
+    private func isStateTriggerAuthProcess(_ app: ObservedApplication) -> Bool {
+        guard isTrustedAuthProcess(app) else {
+            return false
+        }
+
+        if let bundleIdentifier = app.bundleIdentifier,
+           stateTriggerBundleIdentifiers.contains(bundleIdentifier) {
+            return true
+        }
+
+        if let localizedName = app.localizedName,
+           stateTriggerProcessNames.contains(localizedName) {
+            return true
+        }
+
+        if let executablePath = app.executablePath {
+            let executableName = URL(fileURLWithPath: executablePath).lastPathComponent
+            return stateTriggerProcessNames.contains(executableName)
+        }
+
+        return false
     }
 
     private func matchesKnownAuthIdentity(_ app: ObservedApplication) -> Bool {

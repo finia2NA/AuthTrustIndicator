@@ -8,18 +8,30 @@ A minimal AppKit menu bar utility that indicates whether a trusted macOS authent
 - Green icon: trusted auth process detected (`SecurityAgent` / `SecurityAgentHelper`)
 - No Dock icon (`NSApplication.ActivationPolicy.accessory`)
 
-## Run the app
+## Build and run the app bundle
 
 ```bash
 cd AuthTrustIndicator
-swift run AuthTrustIndicator
+make run
+```
+
+This builds `dist/AuthTrustIndicator.app` and launches it with `open`.
+
+The app uses Accessibility APIs for auth-window visibility checks. On first launch, macOS may prompt you to allow Accessibility access in `System Settings > Privacy & Security > Accessibility`.
+If it does not appear automatically, add `/path/to/AuthTrustIndicator/dist/AuthTrustIndicator.app` manually with the `+` button.
+
+## Build only (no launch)
+
+```bash
+cd AuthTrustIndicator
+make build-app
 ```
 
 ## Run tests
 
 ```bash
 cd AuthTrustIndicator
-swift test
+make test
 ```
 
 ## Open in Xcode
@@ -34,7 +46,7 @@ open Package.swift
 ```bash
 git clone https://github.com/<your-org>/AuthTrustIndicator.git
 cd AuthTrustIndicator
-swift run AuthTrustIndicator
+make run
 ```
 
 ## Project layout
@@ -42,7 +54,11 @@ swift run AuthTrustIndicator
 ```text
 AuthTrustIndicator/
   Package.swift
+  Makefile
   README.md
+  scripts/
+    build_app.sh
+    run_app.sh
   Sources/
     AuthTrustCore/
       AuthState.swift

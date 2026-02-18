@@ -50,4 +50,37 @@ final class AuthProcessDetectorTests: XCTestCase {
         XCTAssertTrue(removed)
         XCTAssertEqual(detector.currentState, .idle)
     }
+
+    func testTrustedLoginwindowDoesNotTriggerAuthStateByItself() {
+        let detector = AuthProcessDetector()
+
+        let loginwindow = ObservedApplication(
+            processIdentifier: 990,
+            bundleIdentifier: "com.apple.loginwindow",
+            localizedName: "loginwindow",
+            executablePath: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
+        )
+
+        let inserted = detector.handleLaunch(loginwindow)
+
+        XCTAssertTrue(detector.isTrustedAuthProcess(loginwindow))
+        XCTAssertFalse(inserted)
+        XCTAssertEqual(detector.currentState, .idle)
+    }
+
+    func testRejectsLoginwindowFromUntrustedPath() {
+        let detector = AuthProcessDetector()
+
+        let fakeLoginwindow = ObservedApplication(
+            processIdentifier: 991,
+            bundleIdentifier: "com.apple.loginwindow",
+            localizedName: "loginwindow",
+            executablePath: "/tmp/fake/loginwindow"
+        )
+
+        let inserted = detector.handleLaunch(fakeLoginwindow)
+
+        XCTAssertFalse(inserted)
+        XCTAssertEqual(detector.currentState, .idle)
+    }
 }
